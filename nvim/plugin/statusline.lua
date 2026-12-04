@@ -1,5 +1,3 @@
-local M = {}
-
 local config = {
   show_block = true,
   show_lsp = true,
@@ -8,87 +6,126 @@ local config = {
   show_icon = true,
 }
 
-vim.api.nvim_set_hl(0, 'StatusLineNormal', { link = 'NormalMode' })
-vim.api.nvim_set_hl(0, 'StatusLineInsert', { link = 'InsertMode' })
-vim.api.nvim_set_hl(0, 'StatusLineVisual', { link = 'VisualMode' })
-vim.api.nvim_set_hl(0, 'StatusLineReplace', { link = 'ReplaceMode' })
-vim.api.nvim_set_hl(0, 'StatusLineCommand', { link = 'CmdLineMode' })
-vim.api.nvim_set_hl(0, 'StatusLineTerminal', { link = 'TerminalMode' })
-vim.api.nvim_set_hl(0, 'StatusLineOther', { link = 'StatusLineMode' })
+-- Highlights --------------------------------------------------------------
 
-local function mode_section()
-  local modes = {
-    n = { 'NORMAL', 'StatusLineNormal' },
-    i = { 'INSERT', 'StatusLineInsert' },
-    v = { 'VISUAL', 'StatusLineVisual' },
-    V = { 'V-LINE', 'StatusLineVisual' },
-    [''] = { 'V-BLOCK', 'StatusLineVisual' },
-    R = { 'REPLACE', 'StatusLineReplace' },
-    c = { 'COMMAND', 'StatusLineCommand' },
-    t = { 'TERM', 'StatusLineTerminal' },
+local function set_highlights()
+  local links = {
+    StatusLineNormal = 'NormalMode',
+    StatusLineInsert = 'InsertMode',
+    StatusLineVisual = 'VisualMode',
+    StatusLineReplace = 'ReplaceMode',
+    StatusLineCommand = 'CmdLineMode',
+    StatusLineTerminal = 'TerminalMode',
+    StatusLineOther = 'OtherMode',
   }
-
-  local m = vim.api.nvim_get_mode().mode
-  local entry = modes[m] or { m, 'StatusLineOther' }
-
-  if config.show_block then
-    return string.format('%%#%s# %%#StatusLine# %s %%#StatusLine#', entry[2], entry[1])
-  else
-    return string.format('%%#%s# %s %%#StatusLine#', entry[2], entry[1])
+  for group, target in pairs(links) do
+    vim.api.nvim_set_hl(0, group, { link = target })
   end
 end
 
-local function file_icon()
-  local icon_cache = {}
-  local ok, mini_icons = pcall(require, 'mini.icons')
-  if not ok then
+set_highlights()
+
+local augroup = vim.api.nvim_create_augroup('custom_statusline', { clear = true })
+
+-- `:colorscheme` runs `:hi clear`, which drops the links above
+vim.api.nvim_create_autocmd('ColorScheme', { group = augroup, callback = set_highlights })
+
+-- These don't always trigger a statusline redraw on their own
+vim.api.nvim_create_autocmd({ 'DiagnosticChanged', 'ModeChanged' }, {
+  group = augroup,
+  command = 'redrawstatus',
+})
+vim.api.nvim_create_autocmd('User', {
+  group = augroup,
+  pattern = 'GitSignsUpdate',
+  command = 'redrawstatus',
+})
+
+-- Helpers -----------------------------------------------------------------
+
+--- Escape `%` so dynamic text isn't parsed as a statusline item
+local function escape(str)
+  return (str:gsub('%%', '%%%%'))
+end
+
+local function hl(group, text)
+  return ('%%#%s#%s'):format(group, text)
+end
+
+-- Sections ----------------------------------------------------------------
+
+local modes = {
+  n = { 'NORMAL', 'StatusLineNormal' },
+  no = { 'O-PENDING', 'StatusLineNormal' },
+  i = { 'INSERT', 'StatusLineInsert' },
+  v = { 'VISUAL', 'StatusLineVisual' },
+  V = { 'V-LINE', 'StatusLineVisual' },
+  ['\22'] = { 'V-BLOCK', 'StatusLineVisual' }, -- <C-v>
+  s = { 'SELECT', 'StatusLineVisual' },
+  S = { 'S-LINE', 'StatusLineVisual' },
+  ['\19'] = { 'S-BLOCK', 'StatusLineVisual' }, -- <C-s>
+  R = { 'REPLACE', 'StatusLineReplace' },
+  Rv = { 'V-REPLACE', 'StatusLineReplace' },
+  c = { 'COMMAND', 'StatusLineCommand' },
+  r = { 'PROMPT', 'StatusLineCommand' },
+  ['!'] = { 'SHELL', 'StatusLineTerminal' },
+  t = { 'TERM', 'StatusLineTerminal' },
+}
+
+--- Returns the label and highlight group for the current mode
+local function current_mode()
+  local m = vim.api.nvim_get_mode().mode
+  -- Exact match first (e.g. `no`, `Rv`), then fall back to the base mode
+  -- so variants like `nt`, `niI`, `ic`, `cv` resolve sensibly
+  local entry = modes[m] or modes[m:sub(1, 2)] or modes[m:sub(1, 1)]
+  return entry or { m, 'StatusLineOther' }
+end
+
+local function mode_section(mode)
+  if config.show_block then
+    return hl(mode[2], ' ') .. hl('StatusLine', ' ' .. mode[1] .. ' ')
+  end
+  return hl(mode[2], ' ' .. mode[1] .. ' ') .. '%#StatusLine#'
+end
+
+local mini_icons
+local function file_icon(buf)
+  if not mini_icons then
+    local ok, mod = pcall(require, 'mini.icons')
+    if not ok then
+      return ''
+    end
+    mini_icons = mod
+  end
+
+  local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ':t')
+  local ok, icon, icon_hl
+  if name ~= '' then
+    ok, icon, icon_hl = pcall(mini_icons.get, 'file', name)
+  else
+    ok, icon, icon_hl = pcall(mini_icons.get, 'filetype', vim.bo[buf].filetype)
+  end
+  if not ok or not icon then
     return ''
   end
-  local filename = vim.api.nvim_buf_get_name(0)
-  local ext = vim.fn.fnamemodify(filename, ':e')
-  if icon_cache[ext] then
-    return icon_cache[ext]
-  end
-  local icon = mini_icons.get('extension', ext) or ''
-  icon_cache[ext] = string.format('%s', icon)
-  return icon_cache[ext]
+  return hl(icon_hl, icon) .. '%#StatusLine#'
 end
 
-local function file_ext()
-  local filetype = vim.bo.filetype or ''
-  filetype = filetype ~= '' and filetype or '[No Type]'
-  return string.format('%s', filetype)
+local function file_type(buf)
+  local ft = vim.bo[buf].filetype
+  return ft ~= '' and ft or '[No Type]'
 end
 
-local function file_position()
-  return string.format('%3d:%-2d', vim.fn.line '.', vim.fn.col '.')
-end
+local progress_icons = {
+  '\u{f0a9e}', '\u{f0a9f}', '\u{f0aa0}', '\u{f0aa1}',
+  '\u{f0aa2}', '\u{f0aa3}', '\u{f0aa4}', '\u{f0aa5}',
+}
 
-local function file_percentage()
-  local current_line = vim.fn.line '.'
-  local total_lines = vim.fn.line '$'
-  local percentage = (current_line / total_lines) * 100
-  local icon
-  if percentage <= 12.5 then
-    icon = '󰪞'
-  elseif percentage <= 25 then
-    icon = '󰪟'
-  elseif percentage <= 37.5 then
-    icon = '󰪠'
-  elseif percentage <= 50 then
-    icon = '󰪡'
-  elseif percentage <= 62.5 then
-    icon = '󰪢'
-  elseif percentage <= 72.5 then
-    icon = '󰪣'
-  elseif percentage <= 87.5 then
-    icon = '󰪤'
-  else
-    icon = '󰪥'
-  end
-
-  --return string.format('%s %.0f%%', icon, percentage)
-  return string.format('%s ', icon)
+local function progress(win)
+  local line = vim.api.nvim_win_get_cursor(win)[1]
+  local total = vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(win))
+  local idx = math.ceil(line / total * #progress_icons)
+  return progress_icons[math.max(1, math.min(idx, #progress_icons))]
 end
 
 local function search_count()
@@ -96,8 +133,8 @@ local function search_count()
     return ''
   end
 
-  local ok, count = pcall(vim.fn.searchcount, { recompute = true, maxcount = 500 })
-  if (not ok or (count.current == nil)) or (count.total == 0) then
+  local ok, count = pcall(vim.fn.searchcount, { recompute = true, maxcount = 99 })
+  if not ok or count.current == nil or count.total == 0 then
     return ''
   end
 
@@ -105,91 +142,88 @@ local function search_count()
     return '?/?'
   end
 
-  local too_many = ('>%d'):format(count.maxcount)
-  local total = ((count.total > count.maxcount) and too_many) or count.total
-
-  return '  ' .. (' %s/%s '):format(count.current, total)
+  local total = count.total > count.maxcount and ('>%d'):format(count.maxcount) or count.total
+  return ('%s/%s'):format(count.current, total)
 end
 
-local function lsp()
-  if not vim.diagnostic then
+local severities = {
+  { vim.diagnostic.severity.ERROR, '\u{ea87}', 'DiagnosticSignError' },
+  { vim.diagnostic.severity.WARN, '\u{ea6c}', 'DiagnosticSignWarn' },
+  { vim.diagnostic.severity.INFO, '\u{ea74}', 'DiagnosticSignInfo' },
+  { vim.diagnostic.severity.HINT, '\u{f400}', 'DiagnosticSignHint' },
+}
+
+local function diagnostics(buf)
+  local counts = vim.diagnostic.count(buf)
+  local out = {}
+  for _, s in ipairs(severities) do
+    local n = counts[s[1]]
+    if n and n > 0 then
+      out[#out + 1] = hl(s[3], ('%s %d'):format(s[2], n))
+    end
+  end
+  if #out == 0 then
     return ''
   end
-  local count = { errors = 0, warnings = 0, info = 0, hints = 0 }
-  for _, diag in ipairs(vim.diagnostic.get(0)) do
-    local sev = diag.severity
-    if sev == vim.diagnostic.severity.ERROR then
-      count.errors = count.errors + 1
-    elseif sev == vim.diagnostic.severity.WARN then
-      count.warnings = count.warnings + 1
-    elseif sev == vim.diagnostic.severity.INFO then
-      count.info = count.info + 1
-    elseif sev == vim.diagnostic.severity.HINT then
-      count.hints = count.hints + 1
-    end
-  end
-
-  local symbols = {
-    errors = { icon = '', hl = 'DiagnosticSignError' },
-    warnings = { icon = '', hl = 'DiagnosticSignWarning' },
-    hints = { icon = '', hl = 'DiagnosticSignHint' },
-    info = { icon = '', hl = 'DiagnosticSignInformation' },
-  }
-
-  local result = {}
-  for kind, data in pairs(symbols) do
-    if count[kind] > 0 then
-      table.insert(result, string.format(' %%#%s#%s %d', data.hl, data.icon, count[kind]))
-    end
-  end
-
-  return table.concat(result)
+  return table.concat(out, ' ') .. '%#StatusLine#'
 end
 
-local function git_status()
-  if not vim.g.gitsigns_head then
+local function git_status(buf)
+  local gsd = vim.b[buf].gitsigns_status_dict
+  if not gsd or not gsd.head or gsd.head == '' then
     return ''
-  end
-  local gsd = vim.b.gitsigns_status_dict
-  if not gsd or not gsd.head then
-    return ''
-  end
-  local result = ' ' .. gsd.head
-  if gsd.added and gsd.added > 0 then
-    result = result .. ' +' .. gsd.added
-  end
-  if gsd.changed and gsd.changed > 0 then
-    result = result .. ' ~' .. gsd.changed
-  end
-  if gsd.removed and gsd.removed > 0 then
-    result = result .. ' -' .. gsd.removed
   end
 
-  return result
+  local out = { '\u{e725} ' .. escape(gsd.head) }
+  if (gsd.added or 0) > 0 then
+    out[#out + 1] = hl('GitSignsAdd', '+' .. gsd.added)
+  end
+  if (gsd.changed or 0) > 0 then
+    out[#out + 1] = hl('GitSignsChange', '~' .. gsd.changed)
+  end
+  if (gsd.removed or 0) > 0 then
+    out[#out + 1] = hl('GitSignsDelete', '-' .. gsd.removed)
+  end
+  return table.concat(out, ' ') .. '%#StatusLine#'
+end
+
+-- Statusline --------------------------------------------------------------
+
+local function non_empty(parts)
+  return vim.tbl_filter(function(s)
+    return s ~= ''
+  end, parts)
 end
 
 function _G.custom_statusline()
-  return table.concat {
-    mode_section(),
-    ' ',
-    ' %<%f', -- File path, shortened if space is low
-    '%=',
-    config.show_git and git_status() or '',
-    ' ',
+  local win = vim.g.statusline_winid
+  local buf = vim.api.nvim_win_get_buf(win)
+
+  -- Inactive windows: just the file name, in StatusLineNC colours
+  if win ~= vim.api.nvim_get_current_win() then
+    return ' %<%f %m%r'
+  end
+
+  local mode = current_mode()
+  local icon = config.show_icon and file_icon(buf) or ''
+
+  local right = non_empty {
+    config.show_git and git_status(buf) or '',
     config.show_search and search_count() or '',
+    config.show_lsp and diagnostics(buf) or '',
+    (icon ~= '' and icon .. ' ' or '') .. file_type(buf),
+    '%3l:%-2c',
+    progress(win),
+  }
+
+  return table.concat {
+    mode_section(mode),
+    ' %<%f %m%r',
+    '%=',
+    table.concat(right, '  '),
     ' ',
-    config.show_lsp and lsp() or '',
-    ' ',
-    config.show_icon and file_icon() or '',
-    ' ',
-    file_ext(),
-    ' ',
-    file_position(),
-    ' ',
-    file_percentage(),
+    config.show_block and hl(mode[2], ' ') or '',
   }
 end
 
 vim.o.statusline = '%!v:lua.custom_statusline()'
-
-return M
