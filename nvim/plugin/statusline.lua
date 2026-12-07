@@ -1,5 +1,6 @@
 local config = {
-  show_block = true,
+  show_block = true, -- coloured mode block at the start of the statusline
+  block_full = true, -- stretch the block over the whole mode name
   show_lsp = true,
   show_git = true,
   show_search = true,
@@ -110,10 +111,14 @@ local function current_mode()
 end
 
 local function mode_section(mode)
-  if config.show_block then
-    return hl(mode[2], ' ') .. hl('StatusLine', ' ' .. mode[1] .. ' ')
+  local label = ' ' .. mode[1] .. ' '
+  if not config.show_block then
+    return label
   end
-  return hl(mode[2], ' ' .. mode[1] .. ' ') .. '%#StatusLine#'
+  if config.block_full then
+    return hl(mode[2], label) .. '%#StatusLine#'
+  end
+  return hl(mode[2], ' ') .. hl('StatusLine', label)
 end
 
 local mini_icons
@@ -145,8 +150,14 @@ local function file_type(buf)
 end
 
 local progress_icons = {
-  '\u{f0a9e}', '\u{f0a9f}', '\u{f0aa0}', '\u{f0aa1}',
-  '\u{f0aa2}', '\u{f0aa3}', '\u{f0aa4}', '\u{f0aa5}',
+  '\u{f0a9e}',
+  '\u{f0a9f}',
+  '\u{f0aa0}',
+  '\u{f0aa1}',
+  '\u{f0aa2}',
+  '\u{f0aa3}',
+  '\u{f0aa4}',
+  '\u{f0aa5}',
 }
 
 local function progress(win)
@@ -250,7 +261,6 @@ function _G.custom_statusline()
     '%=',
     table.concat(right, '  '),
     ' ',
-    config.show_block and hl(mode[2], ' ') or '',
   }
 end
 
