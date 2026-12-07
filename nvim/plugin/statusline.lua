@@ -8,18 +8,46 @@ local config = {
 
 -- Highlights --------------------------------------------------------------
 
+-- Each mode takes its accent from the foreground of the first standard group
+-- the active colorscheme defines, so the statusline follows any theme
+local mode_accents = {
+  StatusLineNormal = { 'String', 'DiagnosticOk' },
+  StatusLineInsert = { 'Function', 'DiagnosticInfo' },
+  StatusLineVisual = { 'Statement', 'Keyword' },
+  StatusLineReplace = { 'DiagnosticError', 'ErrorMsg' },
+  StatusLineCommand = { 'DiagnosticWarn', 'WarningMsg' },
+  StatusLineTerminal = { 'DiagnosticHint', 'Operator' },
+  StatusLineOther = { 'Comment' },
+}
+
+local function get_color(groups, attr)
+  for _, name in ipairs(groups) do
+    local color = vim.api.nvim_get_hl(0, { name = name, link = false })[attr]
+    if color then
+      return color
+    end
+  end
+end
+
+--- Black or white, whichever reads better on `color`
+local function contrast(color)
+  local r = math.floor(color / 0x10000) % 0x100
+  local g = math.floor(color / 0x100) % 0x100
+  local b = color % 0x100
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 140 and 0x000000 or 0xffffff
+end
+
 local function set_highlights()
-  local links = {
-    StatusLineNormal = 'NormalMode',
-    StatusLineInsert = 'InsertMode',
-    StatusLineVisual = 'VisualMode',
-    StatusLineReplace = 'ReplaceMode',
-    StatusLineCommand = 'CmdLineMode',
-    StatusLineTerminal = 'TerminalMode',
-    StatusLineOther = 'OtherMode',
-  }
-  for group, target in pairs(links) do
-    vim.api.nvim_set_hl(0, group, { link = target })
+  -- Text on the accent: the theme's background when it has one (it may be
+  -- transparent), otherwise a contrasting black/white
+  local text = get_color({ 'Normal', 'StatusLine' }, 'bg')
+  for group, sources in pairs(mode_accents) do
+    local accent = get_color(sources, 'fg')
+    if accent then
+      vim.api.nvim_set_hl(0, group, { fg = text or contrast(accent), bg = accent, bold = true })
+    else
+      vim.api.nvim_set_hl(0, group, { link = 'StatusLine' })
+    end
   end
 end
 
@@ -27,7 +55,7 @@ set_highlights()
 
 local augroup = vim.api.nvim_create_augroup('custom_statusline', { clear = true })
 
--- `:colorscheme` runs `:hi clear`, which drops the links above
+-- `:colorscheme` runs `:hi clear`, which drops the groups above
 vim.api.nvim_create_autocmd('ColorScheme', { group = augroup, callback = set_highlights })
 
 -- These don't always trigger a statusline redraw on their own
